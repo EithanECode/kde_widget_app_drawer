@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0
+      http://www.kde.org/standards/kcfg/1.0/kcfg.xsd" >
+  <kcfgfile name=""/>
+
+  <group name="General">
+    <entry name="hiddenApps" type="StringList">
+      <label>Lista de identificadores de aplicaciones ocultas en el cajón</label>
+      <default></default>
+    </entry>
+    <entry name="gridColumns" type="Int">
+      <label>Número de columnas en la cuadrícula desplegable</label>
+      <default>3</default>
+    </entry>
+    <entry name="iconSize" type="Int">
+      <label>Tamaño de los iconos dentro del cajón</label>
+      <default>24</default>
+    </entry>
+    <entry name="showLabels" type="Bool">
+      <label>Mostrar nombres de aplicaciones debajo de los iconos</label>
+      <default>false</default>
+    </entry>
+  </group>
+</kcfg>
+

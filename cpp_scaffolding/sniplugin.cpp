@@ -1,0 +1,2 @@
+#include "sniplugin.h"
+

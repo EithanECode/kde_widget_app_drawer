@@ -1,0 +1,28 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Email": "developer@kde.org",
+                "Name": "KDE Plasma Developer"
+            }
+        ],
+        "Category": "Utilities",
+        "Description": "Cajón desplegable estilo overflow tray para aplicaciones en segundo plano",
+        "Description[en]": "Overflow drawer widget for background applications",
+        "Description[es]": "Cajón desplegable estilo overflow tray para aplicaciones en segundo plano",
+        "Icon": "go-up",
+        "Id": "com.custom.backgrounddrawer",
+        "License": "LGPL-2.1-or-later",
+        "Name": "Cajón de Apps en Segundo Plano",
+        "Name[en]": "Background Apps Drawer",
+        "Name[es]": "Cajón de Apps en Segundo Plano",
+        "Version": "1.0.0",
+        "Website": "https://kde.org"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "X-Plasma-Provides": [
+        "org.kde.plasma.tray"
+    ]
+}
+
