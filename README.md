@@ -2,7 +2,8 @@
 
 Widget (`Plasma/Applet`) para el panel de **KDE Plasma 6** que funciona como un cajón desplegable (*overflow tray*):
 - **Estado colapsado (en el panel):** Muestra un botón compacto con el icono `go-up` que rota 180° de forma suave (`RotationAnimator`) al expandirse.
-- **Estado expandido (al hacer clic):** Despliega un popup cuadrado limpio (~`Kirigami.Units.gridUnit * 14`) con una cuadrícula (`GridView`) de las aplicaciones activas en segundo plano (Discord, Spotify, Telegram, Steam, etc.), con bordes redondeados, tooltips informativos y respuesta completa a clics (izquierdo para restaurar/activar y cerrar el cajón, derecho para menú contextual, y central para activación secundaria).
+- **Estado expandido (al hacer clic):** Despliega un popup cuadrado limpio con una cuadrícula (`GridView`) de **todas** las aplicaciones activas en segundo plano (Discord, Spotify, Telegram, ProtonVPN, Steam, OBS, Nextcloud, etc.), con bordes redondeados, tooltips informativos y respuesta completa a clics y submenús.
+- **Captura universal automática:** El propio widget detecta en tiempo real cualquier aplicación nueva que se abra y sincroniza `disabledStatusNotifiers` en vivo con la bandeja estándar de KDE Plasma (sin listas fijas pre-escritas ni necesidad de reiniciar `plasmashell`).
 
 ---
 
@@ -14,10 +15,10 @@ kde_widget/
 │   ├── metadata.json               # Metadatos KPlugin / Plasma 6
 │   └── contents/
 │       ├── config/
-│       │   ├── main.xml            # Esquema KConfig (hiddenApps, gridColumns, iconSize, showLabels)
+│       │   ├── main.xml            # Esquema KConfig (autoCaptureApps, hiddenApps, gridColumns, iconSize, showLabels)
 │       │   └── config.qml          # Definición de categoría de configuración
 │       └── ui/
-│           ├── main.qml            # PlasmoidItem principal (compact + full representation)
+│           ├── main.qml            # PlasmoidItem principal + sincronización universal con bandeja KDE
 │           ├── TrayAppDelegate.qml # Celda individual de app en el grid
 │           └── configGeneral.qml   # Interfaz de configuración del widget
 ├── cpp_scaffolding/                # Scaffolding C++ alternativo (CMakeLists.txt + SNIModel)
@@ -27,6 +28,8 @@ kde_widget/
 │   ├── sniplugin.h
 │   ├── sniplugin.cpp
 │   └── README.md
+├── hide_apps_from_systray.py       # Sincronizador CLI universal D-Bus / PlasmaShell
+├── hide_apps_from_systray.sh       # Envoltorio rápido para hide_apps_from_systray.py
 ├── install.sh                      # Script para instalar el widget
 ├── update.sh                       # Script para actualizar tras cambios
 ├── test.sh                         # Script para probar en plasmawindowed
@@ -47,23 +50,29 @@ kde_widget/
 
 ---
 
-## Arquitectura de Detección e Interacción (SNI)
+## Arquitectura Universal de Detección, Captura e Interacción (SNI)
 
-1. **Detección nativa en QML:**
+1. **Detección universal en QML:**
    Utiliza `org.kde.plasma.private.systemtray.StatusNotifierModel` combinado con un `KSortFilterProxyModel`.
-   - Filtra exclusivamente entradas de tipo aplicación (`Category === "ApplicationStatus"` o `Category === "Communications"`).
-   - Excluye componentes de hardware (`Category === "Hardware"`, como batería, red, volumen).
-   - Excluye identificadores configurados en la lista negra del usuario (`hiddenApps`).
+   - Acepta universalmente cualquier categoría de aplicación SNI (`ApplicationStatus`, `Communications`, `SystemServices`, etc.).
+   - Excluye únicamente componentes de hardware (`Category === "Hardware"`) y demonios internos del sistema (`firewall-applet`, métodos de entrada).
+   - Sincronización bidireccional con `org.kde.plasma.systemtray`: cuando `autoCaptureApps` está activo (por defecto), cualquier aplicación nueva se oculta automáticamente en vivo de la bandeja nativa de KDE para que solo aparezca dentro del cajón. Si desmarcas una app en las preferencias del widget, regresa automáticamente a la bandeja normal del panel.
 
-2. **Interacción D-Bus sin dependencias C++ adicionales:**
+2. **Interacción D-Bus universal sin dependencias C++ adicionales:**
    A través de `org.kde.plasma.workspace.dbus` (`PlasmaDBus.SessionBus.asyncCall`):
-   - **Clic izquierdo:** Ejecuta `Activate(screenX, screenY)` en la interfaz `org.kde.StatusNotifierItem` y cierra el cajón (`root.expanded = false`).
-   - **Clic derecho:** Ejecuta `ContextMenu(screenX, screenY)` en la interfaz `org.kde.StatusNotifierItem` para desplegar el menú contextual de la aplicación.
-   - **Clic central:** Ejecuta `SecondaryActivate(screenX, screenY)`.
-   - **Rueda del ratón:** Emite `Scroll(delta, orientation)` para apps que admiten desplazamiento.
+   - **Clic izquierdo:** Intenta `Activate(screenX, screenY)` en `org.kde.StatusNotifierItem` (con soporte MPRIS/DBusMenu y fallback automático al menú contextual para apps basadas en `libappindicator`/GTK4 como ProtonVPN que solo exponen menú).
+   - **Clic derecho / Menús DBusMenu:** Invoca `AboutToShow` + `GetLayout` recursivo (con soporte para submenús y casillas de verificación) y emite `Event` con firma oficial `(isvu)` y respaldo `(isvi)`.
+   - **Clic central y rueda:** Ejecuta `SecondaryActivate(screenX, screenY)` y `Scroll(delta, orientation)`.
 
-3. **Scaffolding C++ (Opcional):**
-   Incluido en la carpeta `cpp_scaffolding/` para compilación como plugin QML (`org.custom.backgrounddrawer.sni`), con soporte completo para deserialización directa de `IconPixmap` (`a(iiay)` en orden de red ARGB32) si se requiere control de bajo nivel.
+3. **Herramienta CLI opcional (`hide_apps_from_systray.py`):**
+   Aunque el widget ya captura aplicaciones automáticamente mientras está en el panel, puedes inspeccionar o gestionar manualmente la lista desde terminal sin reiniciar Plasma:
+   ```bash
+   ./hide_apps_from_systray.py                 # Detecta y oculta en vivo todas las apps SNI abiertas
+   ./hide_apps_from_systray.py --list          # Lista las apps activas y las ocultas en la bandeja nativa
+   ./hide_apps_from_systray.py --add APP_ID    # Pre-registra un ID aunque la app esté cerrada
+   ./hide_apps_from_systray.py --remove APP_ID # Restaura una app a la bandeja estándar
+   ./hide_apps_from_systray.py --watch         # Modo vigilancia continua por señales D-Bus
+   ```
 
 ---
 
@@ -87,7 +96,7 @@ kpackagetool6 -t Plasma/Applet -u com.custom.backgrounddrawer
 ```
 *(O ejecutar `./update.sh`)*
 
-### 4. Recargar el shell de Plasma (si ya está colocado en un panel)
+### 4. Recargar el shell de Plasma (tras actualizar QML de un widget ya cargado en el panel)
 ```bash
 systemctl --user restart plasma-plasmashell
 ```
@@ -96,4 +105,3 @@ systemctl --user restart plasma-plasmashell
 1. Haz clic derecho sobre la barra de tareas o panel de KDE Plasma.
 2. Selecciona **"Añadir elementos gráficos..."** (Add Widgets).
 3. Busca **"Cajón de Apps en Segundo Plano"** (o "Background Apps Drawer") y arrástralo al panel.
-

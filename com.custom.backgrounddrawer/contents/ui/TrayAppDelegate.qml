@@ -56,15 +56,31 @@ Item {
             ColorAnimation { duration: Kirigami.Units.shortDuration }
         }
 
-        Kirigami.Icon {
-            id: iconItem
+        ColumnLayout {
             anchors.centerIn: parent
-            width: delegateRoot.iconPixelSize > 0
-                ? delegateRoot.iconPixelSize
-                : Kirigami.Units.iconSizes.smallMedium
-            height: width
-            source: delegateRoot.appIcon
-            active: mouseArea.containsMouse
+            width: parent.width - 6
+            spacing: 2
+
+            Kirigami.Icon {
+                id: iconItem
+                Layout.alignment: Qt.AlignHCenter
+                width: delegateRoot.iconPixelSize > 0
+                    ? delegateRoot.iconPixelSize
+                    : Kirigami.Units.iconSizes.smallMedium
+                height: width
+                source: delegateRoot.appIcon
+                active: mouseArea.containsMouse
+            }
+
+            PlasmaComponents.Label {
+                visible: delegateRoot.showLabelText
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideRight
+                maximumLineCount: 1
+                font.pointSize: Kirigami.Theme.smallFont.pointSize
+                text: delegateRoot.appTitle
+            }
         }
     }
 
@@ -93,8 +109,7 @@ Item {
                 if (delegateRoot.isMenuOnly) {
                     root.openAppContextMenu(delegateRoot.appSource, delegateRoot, globalPos.x, globalPos.y, delegateRoot.appId)
                 } else {
-                    root.sendDbusMethod(delegateRoot.appSource, "Activate", globalPos.x, globalPos.y, delegateRoot.appId)
-                    root.expanded = false
+                    root.activateApp(delegateRoot.appSource, delegateRoot, globalPos.x, globalPos.y, delegateRoot.appId)
                 }
             } else if (mouse.button === Qt.RightButton) {
                 root.openAppContextMenu(delegateRoot.appSource, delegateRoot, globalPos.x, globalPos.y, delegateRoot.appId)

@@ -6,8 +6,12 @@
   <kcfgfile name=""/>
 
   <group name="General">
+    <entry name="autoCaptureApps" type="Bool">
+      <label>Capturar automáticamente aplicaciones en segundo plano y ocultarlas de la bandeja nativa de KDE</label>
+      <default>true</default>
+    </entry>
     <entry name="hiddenApps" type="StringList">
-      <label>Lista de identificadores de aplicaciones ocultas en el cajón</label>
+      <label>Lista de identificadores de aplicaciones excluidas del cajón</label>
       <default></default>
     </entry>
     <entry name="gridColumns" type="Int">

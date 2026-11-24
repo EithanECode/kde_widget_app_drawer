@@ -16,10 +16,13 @@ KCM.SimpleKCM {
     id: configPage
 
     // Propiedades vinculadas a KConfig (prefijo cfg_)
+    property alias cfg_autoCaptureApps: autoCaptureCheckBox.checked
     property alias cfg_gridColumns: columnsSpinBox.value
     property alias cfg_iconSize: iconSizeSpinBox.value
     property alias cfg_showLabels: showLabelsCheckBox.checked
     property var cfg_hiddenApps: (typeof Plasmoid !== "undefined" && Plasmoid.configuration && Plasmoid.configuration.hiddenApps) ? [].concat(Plasmoid.configuration.hiddenApps) : []
+
+    readonly property var systemExcludedIds: ["firewall-applet", "Fcitx", "fcitx", "ibus-ui-gtk3", "org.kde.kded6"]
 
     // Helper para verificar si una app está oculta
     function isAppHidden(appId) {
@@ -83,9 +86,15 @@ KCM.SimpleKCM {
             Kirigami.FormData.isSection: true
         }
 
+        QQC2.CheckBox {
+            id: autoCaptureCheckBox
+            Kirigami.FormData.label: i18n("Captura universal:")
+            text: i18n("Mover automáticamente cualquier aplicación nueva al cajón (ocultándola de la bandeja nativa)")
+        }
+
         PlasmaComponents.Label {
             Kirigami.FormData.label: ""
-            text: i18n("Marca o desmarca las aplicaciones que deseas mostrar dentro del cajón:")
+            text: i18n("Marca las aplicaciones que deseas guardar dentro del cajón (si desmarcas alguna, volverá a la bandeja normal del panel):")
             opacity: 0.7
             font.pointSize: Kirigami.Theme.smallFont.pointSize
         }
@@ -102,8 +111,10 @@ KCM.SimpleKCM {
                     Layout.fillWidth: true
                     spacing: Kirigami.Units.mediumSpacing
 
-                    // Filtrar entradas de hardware no deseadas en la lista de configuración
-                    visible: model.Category !== "Hardware" && (model.Id || model.Title)
+                    // Filtrar entradas de hardware y servicios internos no deseados en la lista de configuración
+                    visible: model.Category !== "Hardware"
+                        && (!model.Id || configPage.systemExcludedIds.indexOf(model.Id) === -1)
+                        && (model.Id || model.Title)
 
                     Kirigami.Icon {
                         width: Kirigami.Units.iconSizes.smallMedium

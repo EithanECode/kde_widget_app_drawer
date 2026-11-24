@@ -22,11 +22,49 @@ PlasmoidItem {
     preferredRepresentation: compactRepresentation
 
     // Propiedades de configuración seguras accesibles para vistas hijas
+    readonly property bool autoCaptureEnabled: (!Plasmoid || !Plasmoid.configuration || Plasmoid.configuration.autoCaptureApps === undefined) ? true : Boolean(Plasmoid.configuration.autoCaptureApps)
     readonly property var hiddenAppsList: (Plasmoid && Plasmoid.configuration && Plasmoid.configuration.hiddenApps) ? Plasmoid.configuration.hiddenApps : []
     readonly property int gridColumnsCount: (Plasmoid && Plasmoid.configuration && Plasmoid.configuration.gridColumns > 0) ? Plasmoid.configuration.gridColumns : 3
     readonly property int iconPixelSize: (Plasmoid && Plasmoid.configuration && Plasmoid.configuration.iconSize > 0) ? Plasmoid.configuration.iconSize : Kirigami.Units.iconSizes.smallMedium
     readonly property bool showLabelsEnabled: (Plasmoid && Plasmoid.configuration && Plasmoid.configuration.showLabels) ? true : false
     readonly property bool isContextMenuOpen: dynamicContextMenu.visible
+
+    // Servicios/demonios del sistema que no son aplicaciones de usuario
+    readonly property var systemExcludedIds: [
+        "firewall-applet",
+        "Fcitx",
+        "fcitx",
+        "ibus-ui-gtk3",
+        "org.kde.kded6"
+    ]
+
+    property string _lastSyncedSignature: ""
+
+    onHiddenAppsListChanged: {
+        filteredAppsModel.invalidateFilter()
+        systraySyncTimer.restart()
+    }
+
+    onAutoCaptureEnabledChanged: {
+        if (autoCaptureEnabled) {
+            _lastSyncedSignature = ""
+            systraySyncTimer.restart()
+        }
+    }
+
+    Component.onCompleted: {
+        systraySyncTimer.restart()
+    }
+
+    function isSystemExcluded(appId, category) {
+        if (category === "Hardware") {
+            return true
+        }
+        if (appId && root.systemExcludedIds.indexOf(appId) !== -1) {
+            return true
+        }
+        return false
+    }
 
     function closeContextMenu() {
         if (dynamicContextMenu.visible) {
@@ -39,7 +77,124 @@ PlasmoidItem {
         id: rawSnModel
     }
 
-    // Filtro proxy para aplicaciones en segundo plano y exclusión configurada
+    Connections {
+        target: rawSnModel
+        function onRowsInserted() { systraySyncTimer.restart() }
+        function onDataChanged() { systraySyncTimer.restart() }
+        function onModelReset() { systraySyncTimer.restart() }
+    }
+
+    // Debounce para agrupar ráfagas de registro SNI al iniciar sesión o abrir apps
+    Timer {
+        id: systraySyncTimer
+        interval: 250
+        repeat: false
+        onTriggered: root.syncNativeSystray()
+    }
+
+    // Sincroniza automáticamente disabledStatusNotifiers en org.kde.plasma.systemtray
+    // para que cualquier app nueva pase al cajón sin quedar duplicada fuera en el panel.
+    function syncNativeSystray() {
+        if (!root.autoCaptureEnabled) {
+            return
+        }
+
+        const toDisable = []
+        const toRestore = []
+        const hiddenList = root.hiddenAppsList || []
+
+        for (let i = 0; i < hiddenList.length; ++i) {
+            const hId = String(hiddenList[i] || "").trim()
+            if (hId && toRestore.indexOf(hId) === -1) {
+                toRestore.push(hId)
+            }
+        }
+
+        const totalRows = rawSnModel.rowCount()
+        for (let row = 0; row < totalRows; ++row) {
+            const idx = rawSnModel.index(row, 0)
+            // Rol 258 = Id, Rol 260 = Category
+            const rawId = rawSnModel.data(idx, 258)
+            const category = rawSnModel.data(idx, 260)
+            const appId = rawId ? String(rawId).trim() : ""
+
+            if (!appId || root.isSystemExcluded(appId, category)) {
+                continue
+            }
+
+            if (hiddenList.indexOf(appId) !== -1) {
+                if (toRestore.indexOf(appId) === -1) {
+                    toRestore.push(appId)
+                }
+            } else {
+                if (toDisable.indexOf(appId) === -1) {
+                    toDisable.push(appId)
+                }
+            }
+        }
+
+        const signature = toDisable.slice().sort().join(",") + "|" + toRestore.slice().sort().join(",")
+        if (signature === root._lastSyncedSignature) {
+            return
+        }
+        root._lastSyncedSignature = signature
+
+        const script = [
+            "var toDisable = " + JSON.stringify(toDisable) + ";",
+            "var toRestore = " + JSON.stringify(toRestore) + ";",
+            "var sysExcluded = " + JSON.stringify(root.systemExcludedIds) + ";",
+            "var allPanels = panels();",
+            "for (var i = 0; i < allPanels.length; i++) {",
+            "    var p = allPanels[i];",
+            "    var ids = p.widgetIds;",
+            "    for (var j = 0; j < ids.length; j++) {",
+            "        var w = p.widgetById(ids[j]);",
+            "        if (w && w.type === 'org.kde.plasma.systemtray') {",
+            "            w.currentConfigGroup = ['General'];",
+            "            var cur = w.readConfig('disabledStatusNotifiers', []);",
+            "            var list = [];",
+            "            for (var k = 0; k < cur.length; k++) {",
+            "                var item = String(cur[k] || '').trim();",
+            "                if (item && list.indexOf(item) === -1 && toRestore.indexOf(item) === -1 && sysExcluded.indexOf(item) === -1) {",
+            "                    list.push(item);",
+            "                }",
+            "            }",
+            "            var same = (cur.length === list.length);",
+            "            if (same) {",
+            "                for (var m = 0; m < cur.length; m++) {",
+            "                    if (String(cur[m] || '').trim() !== list[m]) { same = false; break; }",
+            "                }",
+            "            }",
+            "            var changed = !same;",
+            "            for (var d = 0; d < toDisable.length; d++) {",
+            "                if (toDisable[d] && list.indexOf(toDisable[d]) === -1) {",
+            "                    list.push(toDisable[d]);",
+            "                    changed = true;",
+            "                }",
+            "            }",
+            "            if (changed) {",
+            "                w.writeConfig('disabledStatusNotifiers', list);",
+            "                w.reloadConfig();",
+            "            }",
+            "        }",
+            "    }",
+            "}"
+        ].join("\n")
+
+        PlasmaDBus.SessionBus.asyncCall({
+            service: "org.kde.plasmashell",
+            path: "/PlasmaShell",
+            iface: "org.kde.PlasmaShell",
+            member: "evaluateScript",
+            signature: "(s)",
+            arguments: [script]
+        }, () => {}, () => {
+            // Permitir reintento posterior si plasmashell aún estaba iniciando
+            root._lastSyncedSignature = ""
+        })
+    }
+
+    // Filtro proxy universal para aplicaciones en segundo plano y exclusión configurada
     KItemModels.KSortFilterProxyModel {
         id: filteredAppsModel
         sourceModel: rawSnModel
@@ -51,36 +206,52 @@ PlasmoidItem {
             const category = sourceModel.data(idx, 260)
             const appId = sourceModel.data(idx, 258)
 
-            // Excluir indicadores de hardware (batería, volumen, red, etc.)
-            if (category === "Hardware") {
+            // Excluir hardware y servicios internos del sistema
+            if (root.isSystemExcluded(appId, category)) {
                 return false
             }
 
-            // Excluir servicios/demonios de sistema conocidos que no son aplicaciones de usuario
-            if (appId === "firewall-applet") {
-                return false
-            }
-
-            // Excluir aplicaciones en la lista de ocultas
+            // Excluir aplicaciones que el usuario desmarcó manualmente del cajón
             const hiddenList = root.hiddenAppsList
             if (appId && hiddenList.indexOf(appId) !== -1) {
                 return false
             }
 
-            // Aceptar ApplicationStatus, Communications, o elementos durante carga inicial
-            return category === "ApplicationStatus" || category === "Communications" || !category
+            // Aceptar universalmente cualquier categoría de app SNI (ApplicationStatus, Communications, SystemServices, etc.)
+            return true
         }
     }
 
-    // Funciones auxiliares para interactuar con las apps mediante D-Bus
-    function sendDbusMethod(dataEngineSource, member, screenX, screenY, appId) {
-        if (!dataEngineSource) return;
+    // Envía evento clic a com.canonical.dbusmenu respetando la firma estándar (isvu) con fallback a (isvi)
+    function sendMenuEvent(service, menuPath, itemId) {
+        PlasmaDBus.SessionBus.asyncCall({
+            service: service,
+            path: menuPath,
+            iface: "com.canonical.dbusmenu",
+            member: "Event",
+            signature: "(isvu)",
+            arguments: [itemId, "clicked", 0, 0]
+        }, () => {}, () => {
+            PlasmaDBus.SessionBus.asyncCall({
+                service: service,
+                path: menuPath,
+                iface: "com.canonical.dbusmenu",
+                member: "Event",
+                signature: "(isvi)",
+                arguments: [itemId, "clicked", 0, 0]
+            })
+        })
+    }
+
+    // Activación universal al hacer clic izquierdo sobre una app en el cajón
+    function activateApp(dataEngineSource, visualItem, screenX, screenY, appId) {
+        if (!dataEngineSource) return
 
         const slashIdx = dataEngineSource.indexOf('/')
         const service = slashIdx !== -1 ? dataEngineSource.substring(0, slashIdx) : dataEngineSource
         const path = slashIdx !== -1 ? dataEngineSource.substring(slashIdx) : "/StatusNotifierItem"
 
-        // Caso especial para Spotify: utiliza protocolo MPRIS Raise y DBusMenu para restaurar ventana
+        // Caso conocido: Spotify utiliza MPRIS Raise y DBusMenu
         if (appId === "spotify-client" || service.indexOf("spotify") !== -1) {
             PlasmaDBus.SessionBus.asyncCall({
                 service: "org.mpris.MediaPlayer2.spotify",
@@ -88,38 +259,52 @@ PlasmoidItem {
                 iface: "org.mpris.MediaPlayer2",
                 member: "Raise"
             })
-            PlasmaDBus.SessionBus.asyncCall({
-                service: service,
-                path: "/org/ayatana/NotificationItem/spotify_client/Menu",
-                iface: "com.canonical.dbusmenu",
-                member: "Event",
-                signature: "(isvi)",
-                arguments: [3, "clicked", 0, 0]
-            })
+            sendMenuEvent(service, "/org/ayatana/NotificationItem/spotify_client/Menu", 3)
+            root.expanded = false
             return
         }
 
-        // Caso para Discord al activar: invocar evento 'Abrir Discord' en DBusMenu
-        if (appId && appId.indexOf("discord") !== -1 && member === "Activate") {
-            PlasmaDBus.SessionBus.asyncCall({
-                service: service,
-                path: "/com/canonical/dbusmenu",
-                iface: "com.canonical.dbusmenu",
-                member: "Event",
-                signature: "(isvi)",
-                arguments: [32, "clicked", 0, 0]
-            })
-            PlasmaDBus.SessionBus.asyncCall({
-                service: service,
-                path: "/com/canonical/dbusmenu",
-                iface: "com.canonical.dbusmenu",
-                member: "Event",
-                signature: "(isvi)",
-                arguments: [31, "clicked", 0, 0]
-            })
+        // Caso conocido: Discord expone abrir ventana mediante su DBusMenu además de Activate
+        if (appId && appId.toLowerCase().indexOf("discord") !== -1) {
+            sendMenuEvent(service, "/com/canonical/dbusmenu", 32)
+            sendMenuEvent(service, "/com/canonical/dbusmenu", 31)
         }
 
-        // Llamada general a org.kde.StatusNotifierItem usando firma (ii) para enviar enteros de 32 bits válidos
+        // Llamada estándar org.kde.StatusNotifierItem.Activate(x, y)
+        PlasmaDBus.SessionBus.asyncCall({
+            service: service,
+            path: path,
+            iface: "org.kde.StatusNotifierItem",
+            member: "Activate",
+            signature: "(ii)",
+            arguments: [Math.round(screenX), Math.round(screenY)]
+        }, () => {
+            root.expanded = false
+        }, () => {
+            // Fallback 1: Activate sin argumentos
+            PlasmaDBus.SessionBus.asyncCall({
+                service: service,
+                path: path,
+                iface: "org.kde.StatusNotifierItem",
+                member: "Activate"
+            }, () => {
+                root.expanded = false
+            }, () => {
+                // Fallback 2: Apps basadas en libappindicator/GTK que no implementan Activate
+                // pero exponen menú contextual en su lugar
+                root.openAppContextMenu(dataEngineSource, visualItem, screenX, screenY, appId)
+            })
+        })
+    }
+
+    // Funciones auxiliares para llamadas secundarias (SecondaryActivate, ContextMenu nativo)
+    function sendDbusMethod(dataEngineSource, member, screenX, screenY, appId) {
+        if (!dataEngineSource) return
+
+        const slashIdx = dataEngineSource.indexOf('/')
+        const service = slashIdx !== -1 ? dataEngineSource.substring(0, slashIdx) : dataEngineSource
+        const path = slashIdx !== -1 ? dataEngineSource.substring(slashIdx) : "/StatusNotifierItem"
+
         PlasmaDBus.SessionBus.asyncCall({
             service: service,
             path: path,
@@ -127,10 +312,7 @@ PlasmoidItem {
             member: member,
             signature: "(ii)",
             arguments: [Math.round(screenX), Math.round(screenY)]
-        }, (reply) => {
-            // Llamada exitosa con firma (ii)
-        }, (error) => {
-            // Fallback si la aplicación no requiere argumentos
+        }, () => {}, () => {
             PlasmaDBus.SessionBus.asyncCall({
                 service: service,
                 path: path,
@@ -164,27 +346,114 @@ PlasmoidItem {
         PlasmaComponents.MenuSeparator {}
     }
 
+    Component {
+        id: subMenuComponent
+        PlasmaComponents.Menu {}
+    }
+
     function isDbusFalsy(prop) {
-        if (prop === undefined || prop === null) return false;
-        if (prop === false || prop === 0 || prop === "0") return true;
+        if (prop === undefined || prop === null) return false
+        if (prop === false || prop === 0 || prop === "0") return true
         if (typeof prop === "object" && prop.value !== undefined) {
-            return prop.value === false || prop.value === 0 || prop.value === "0";
+            return prop.value === false || prop.value === 0 || prop.value === "0"
         }
-        return false;
+        return false
     }
 
     function getDbusProp(prop, defaultVal) {
-        if (prop === undefined || prop === null) return defaultVal;
-        if (typeof prop === "object" && prop.value !== undefined) return prop.value;
-        return prop;
+        if (prop === undefined || prop === null) return defaultVal
+        if (typeof prop === "object" && prop.value !== undefined) return prop.value
+        return prop
+    }
+
+    function populateMenuItems(targetMenu, children, service, menuPath, depth) {
+        if (!children || depth > 3) return 0
+
+        let addedCount = 0
+        let lastItemWasSeparator = false
+
+        for (let i = 0; i < children.length; ++i) {
+            const child = children[i]
+            if (!child || child.length < 2) continue
+
+            const id = (child[0] !== null && typeof child[0] === "object" && child[0].value !== undefined)
+                ? child[0].value
+                : child[0]
+            const props = child[1] || {}
+            const subChildren = child[2] || []
+
+            if (isDbusFalsy(props.visible)) {
+                continue
+            }
+
+            const isSeparator = (getDbusProp(props.type, "") === "separator")
+            if (isSeparator) {
+                if (addedCount > 0 && !lastItemWasSeparator) {
+                    targetMenu.addItem(menuSeparatorComponent.createObject(targetMenu))
+                    lastItemWasSeparator = true
+                    addedCount++
+                }
+                continue
+            }
+
+            let label = String(getDbusProp(props.label, ""))
+            if (!label) continue
+
+            // Eliminar mnemónicos de aceleradores (ej. "_Abrir" -> "Abrir", "__" -> "_")
+            label = label.replace(/__/g, "\x00").replace(/_([a-zA-Z0-9])/g, "$1").replace(/\x00/g, "_")
+
+            const isEnabled = !isDbusFalsy(props.enabled)
+            const isSubmenu = (getDbusProp(props["children-display"], "") === "submenu") || (subChildren.length > 0)
+
+            if (isSubmenu && subChildren.length > 0) {
+                const subMenu = subMenuComponent.createObject(targetMenu, {
+                    title: label,
+                    enabled: isEnabled
+                })
+                const subAdded = populateMenuItems(subMenu, subChildren, service, menuPath, depth + 1)
+                if (subAdded > 0) {
+                    targetMenu.addMenu(subMenu)
+                    lastItemWasSeparator = false
+                    addedCount++
+                    continue
+                } else {
+                    subMenu.destroy()
+                }
+            }
+
+            const toggleType = getDbusProp(props["toggle-type"], "")
+            const toggleState = getDbusProp(props["toggle-state"], -1)
+
+            const item = menuItemComponent.createObject(targetMenu, {
+                text: label,
+                enabled: isEnabled,
+                checkable: toggleType === "checkmark" || toggleType === "radio",
+                checked: toggleState === 1
+            })
+
+            item.triggered.connect(() => {
+                dynamicContextMenu.dismiss()
+                root.sendMenuEvent(service, menuPath, id)
+            })
+
+            targetMenu.addItem(item)
+            lastItemWasSeparator = false
+            addedCount++
+        }
+
+        if (targetMenu.count > 0 && lastItemWasSeparator) {
+            targetMenu.removeItem(targetMenu.itemAt(targetMenu.count - 1))
+            addedCount--
+        }
+
+        return addedCount
     }
 
     function openAppContextMenu(dataEngineSource, visualItem, screenX, screenY, appId) {
-        if (!dataEngineSource) return;
+        if (!dataEngineSource) return
 
-        // Si ya hay un menú abierto, cerrarlo primero
         if (dynamicContextMenu.visible) {
-            dynamicContextMenu.dismiss();
+            dynamicContextMenu.dismiss()
         }
 
         const slashIdx = dataEngineSource.indexOf('/')
@@ -208,107 +477,67 @@ PlasmoidItem {
             }
 
             if (!menuPath || menuPath === "/NO_DBUSMENU") {
-                // Si no expone DBusMenu, recurrir al método estándar ContextMenu
                 sendDbusMethod(dataEngineSource, "ContextMenu", screenX, screenY, appId)
                 return
             }
 
-            // Obtener la jerarquía del menú mediante GetLayout
+            // Notificar AboutToShow antes de pedir GetLayout (requerido por varias apps GTK/Qt para poblar menús dinámicos)
             PlasmaDBus.SessionBus.asyncCall({
                 service: service,
                 path: menuPath,
                 iface: "com.canonical.dbusmenu",
-                member: "GetLayout",
-                signature: "(iias)",
-                arguments: [0, 2, []]
-            }, (layoutReply) => {
-                while (dynamicContextMenu.count > 0) {
-                    dynamicContextMenu.removeItem(dynamicContextMenu.itemAt(0))
-                }
-
-                const values = layoutReply.values
-                if (!values || values.length < 2) {
-                    sendDbusMethod(dataEngineSource, "ContextMenu", screenX, screenY, appId)
-                    return
-                }
-
-                const rootNode = values[1]
-                const children = rootNode[2] || []
-                let lastItemWasSeparator = false
-
-                for (let i = 0; i < children.length; ++i) {
-                    const child = children[i]
-                    const id = child[0].value !== undefined ? child[0].value : child[0]
-                    const props = child[1] || {}
-
-                    // Omitir elementos marcados como no visibles (visible: 0 o false)
-                    if (isDbusFalsy(props.visible)) {
-                        continue
-                    }
-
-                    const isSeparator = (getDbusProp(props.type, "") === "separator")
-                    if (isSeparator) {
-                        // Evitar separadores al inicio o duplicados
-                        if (dynamicContextMenu.count > 0 && !lastItemWasSeparator) {
-                            dynamicContextMenu.addItem(menuSeparatorComponent.createObject(dynamicContextMenu))
-                            lastItemWasSeparator = true
-                        }
-                        continue
-                    }
-
-                    let label = getDbusProp(props.label, "")
-                    if (!label) continue
-
-                    // Eliminar mnemónicos de aceleradores (ej. "_Abrir" -> "Abrir")
-                    label = label.replace(/_([a-zA-Z0-9])/g, "$1")
-
-                    const isEnabled = !isDbusFalsy(props.enabled)
-
-                    const item = menuItemComponent.createObject(dynamicContextMenu, {
-                        text: label,
-                        enabled: isEnabled
-                    })
-
-                    item.triggered.connect(() => {
-                        dynamicContextMenu.dismiss()
-                        PlasmaDBus.SessionBus.asyncCall({
-                            service: service,
-                            path: menuPath,
-                            iface: "com.canonical.dbusmenu",
-                            member: "Event",
-                            signature: "(isvi)",
-                            arguments: [id, "clicked", 0, 0]
-                        })
-                    })
-
-                    dynamicContextMenu.addItem(item)
-                    lastItemWasSeparator = false
-                }
-
-                // Evitar separador residual al final
-                if (dynamicContextMenu.count > 0 && lastItemWasSeparator) {
-                    dynamicContextMenu.removeItem(dynamicContextMenu.itemAt(dynamicContextMenu.count - 1))
-                }
-
-                if (dynamicContextMenu.count > 0) {
-                    if (visualItem) {
-                        dynamicContextMenu.popup(visualItem, 0, visualItem.height)
-                    } else {
-                        dynamicContextMenu.popup()
-                    }
-                } else {
-                    sendDbusMethod(dataEngineSource, "ContextMenu", screenX, screenY, appId)
-                }
-            }, (layoutErr) => {
-                sendDbusMethod(dataEngineSource, "ContextMenu", screenX, screenY, appId)
+                member: "AboutToShow",
+                signature: "(i)",
+                arguments: [0]
+            }, () => {
+                fetchAndShowMenuLayout(service, menuPath, dataEngineSource, visualItem, screenX, screenY, appId)
+            }, () => {
+                fetchAndShowMenuLayout(service, menuPath, dataEngineSource, visualItem, screenX, screenY, appId)
             })
-        }, (err) => {
+        }, () => {
+            sendDbusMethod(dataEngineSource, "ContextMenu", screenX, screenY, appId)
+        })
+    }
+
+    function fetchAndShowMenuLayout(service, menuPath, dataEngineSource, visualItem, screenX, screenY, appId) {
+        PlasmaDBus.SessionBus.asyncCall({
+            service: service,
+            path: menuPath,
+            iface: "com.canonical.dbusmenu",
+            member: "GetLayout",
+            signature: "(iias)",
+            arguments: [0, -1, []]
+        }, (layoutReply) => {
+            while (dynamicContextMenu.count > 0) {
+                dynamicContextMenu.removeItem(dynamicContextMenu.itemAt(0))
+            }
+
+            const values = layoutReply.values
+            if (!values || values.length < 2) {
+                sendDbusMethod(dataEngineSource, "ContextMenu", screenX, screenY, appId)
+                return
+            }
+
+            const rootNode = values[1]
+            const children = rootNode[2] || []
+            const added = populateMenuItems(dynamicContextMenu, children, service, menuPath, 0)
+
+            if (added > 0 && dynamicContextMenu.count > 0) {
+                if (visualItem) {
+                    dynamicContextMenu.popup(visualItem, 0, visualItem.height)
+                } else {
+                    dynamicContextMenu.popup()
+                }
+            } else {
+                sendDbusMethod(dataEngineSource, "ContextMenu", screenX, screenY, appId)
+            }
+        }, () => {
             sendDbusMethod(dataEngineSource, "ContextMenu", screenX, screenY, appId)
         })
     }
 
     function sendDbusScroll(dataEngineSource, delta, orientation) {
-        if (!dataEngineSource) return;
+        if (!dataEngineSource) return
 
         const slashIdx = dataEngineSource.indexOf('/')
         const service = slashIdx !== -1 ? dataEngineSource.substring(0, slashIdx) : dataEngineSource
@@ -421,16 +650,15 @@ PlasmoidItem {
     }
 
     // =========================================================================
-    // REPRESENTACIÓN COMPLETA (Popup cuadrado estilo Windows 11: 3x3)
+    // REPRESENTACIÓN COMPLETA (Popup cuadrado estilo Windows 11: 3x3 por defecto)
     // =========================================================================
     fullRepresentation: Item {
         id: fullRoot
 
-        // Dimensiones cuadradas estilo Windows 11 (rejilla 3x3 que se expande verticalmente si > 9 apps)
-        readonly property int effectiveColumns: 3
+        readonly property int effectiveColumns: root.gridColumnsCount
         readonly property int itemCount: filteredAppsModel.count
         readonly property int displayRows: Math.max(3, Math.ceil(itemCount / effectiveColumns))
-        readonly property int cellDimension: Math.round(Kirigami.Units.gridUnit * 2.66) // ~48px
+        readonly property int cellDimension: Math.round(Kirigami.Units.gridUnit * (root.showLabelsEnabled ? 3.4 : 2.66))
 
         implicitWidth: (cellDimension * effectiveColumns) + (Kirigami.Units.largeSpacing * 2)
         implicitHeight: (cellDimension * Math.min(displayRows, 5)) + (Kirigami.Units.largeSpacing * 2)
@@ -471,10 +699,10 @@ PlasmoidItem {
                     width: appsGrid.cellWidth
                     height: appsGrid.cellHeight
                     iconPixelSize: root.iconPixelSize
-                    showLabelText: false
+                    showLabelText: root.showLabelsEnabled
                 }
 
-                // Barra de desplazamiento estilizada si excede la altura máxima (más de 5 filas / 15 apps)
+                // Barra de desplazamiento estilizada si excede la altura máxima (más de 5 filas)
                 PlasmaComponents.ScrollBar.vertical: PlasmaComponents.ScrollBar {
                     active: appsGrid.moving || appsGrid.flicking
                 }
