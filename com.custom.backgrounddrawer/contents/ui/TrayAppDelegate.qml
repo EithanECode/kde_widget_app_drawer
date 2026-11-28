@@ -5,6 +5,7 @@
 
 import QtQuick
 import QtQuick.Layouts
+import QtQml.Models
 
 import org.kde.kirigami as Kirigami
 import org.kde.plasma.components as PlasmaComponents
@@ -12,8 +13,11 @@ import org.kde.plasma.components as PlasmaComponents
 Item {
     id: delegateRoot
 
+    z: mouseArea.drag.active ? 1 : 0
+
     property int iconPixelSize: Kirigami.Units.iconSizes.smallMedium
     property bool showLabelText: false
+    readonly property int delegateIndex: DelegateModel.itemsIndex
 
     readonly property string appId: (model && model.Id) ? model.Id : ""
     readonly property string appTitle: (model && (model.Title || model.ToolTipTitle || model.Id)) ? (model.Title || model.ToolTipTitle || model.Id) : i18n("Aplicación")
@@ -91,12 +95,22 @@ Item {
         : delegateRoot.appTitle
     PlasmaComponents.ToolTip.delay: Kirigami.Units.toolTipDelay
 
+    Drag.active: mouseArea.drag.active
+    Drag.source: delegateRoot
+    Drag.hotSpot.x: width / 2
+    Drag.hotSpot.y: height / 2
+
     // Gestión de interacción con ratón (clic izquierdo, clic derecho, rueda)
     MouseArea {
         id: mouseArea
         anchors.fill: parent
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+        drag.target: delegateRoot
+
+        onPressed: root.beginAppDrag(delegateRoot.delegateIndex)
+        onReleased: root.finishAppDrag()
+        onCanceled: root.finishAppDrag()
 
         onClicked: mouse => {
             const globalPos = delegateRoot.mapToGlobal(mouse.x, mouse.y)
@@ -125,5 +139,13 @@ Item {
                 root.sendDbusScroll(delegateRoot.appSource, wheel.angleDelta.x, "horizontal")
             }
         }
+
+    }
+
+    DropArea {
+        anchors.fill: parent
+        z: 1
+
+        onEntered: root.updateAppDragTarget(delegateRoot.delegateIndex)
     }
 }

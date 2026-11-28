@@ -6,6 +6,7 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls as QQC2
+import QtQml.Models
 
 import org.kde.kirigami as Kirigami
 import org.kde.plasma.components as PlasmaComponents
@@ -27,6 +28,8 @@ PlasmoidItem {
     readonly property int gridColumnsCount: (Plasmoid && Plasmoid.configuration && Plasmoid.configuration.gridColumns > 0) ? Plasmoid.configuration.gridColumns : 3
     readonly property int iconPixelSize: (Plasmoid && Plasmoid.configuration && Plasmoid.configuration.iconSize > 0) ? Plasmoid.configuration.iconSize : Kirigami.Units.iconSizes.smallMedium
     readonly property bool showLabelsEnabled: (Plasmoid && Plasmoid.configuration && Plasmoid.configuration.showLabels) ? true : false
+    readonly property int cellDimension: Math.round(Kirigami.Units.gridUnit * (root.showLabelsEnabled ? 3.4 : 2.66))
+    readonly property var savedAppOrder: (Plasmoid && Plasmoid.configuration && Plasmoid.configuration.appOrder) ? Plasmoid.configuration.appOrder : []
     readonly property bool isContextMenuOpen: dynamicContextMenu.visible
 
     // Servicios/demonios del sistema que no son aplicaciones de usuario
@@ -39,6 +42,8 @@ PlasmoidItem {
     ]
 
     property string _lastSyncedSignature: ""
+    property int _draggedAppFromIndex: -1
+    property int _draggedAppToIndex: -1
 
     onHiddenAppsListChanged: {
         filteredAppsModel.invalidateFilter()
@@ -70,6 +75,96 @@ PlasmoidItem {
         if (dynamicContextMenu.visible) {
             dynamicContextMenu.dismiss()
         }
+    }
+
+    function appIdAtVisualIndex(index) {
+        if (index < 0 || index >= appsVisualModel.items.count) {
+            return ""
+        }
+        const item = appsVisualModel.items.get(index)
+        return item && item.model && item.model.Id ? String(item.model.Id) : ""
+    }
+
+    function applySavedAppOrder() {
+        if (!appsVisualModel || !appsVisualModel.items) {
+            return
+        }
+
+        const savedOrder = root.savedAppOrder || []
+        const itemCount = appsVisualModel.items.count
+        let targetIndex = 0
+
+        for (let savedIndex = 0; savedIndex < savedOrder.length; ++savedIndex) {
+            const appId = String(savedOrder[savedIndex] || "")
+            if (!appId) {
+                continue
+            }
+
+            let currentIndex = -1
+            for (let index = targetIndex; index < itemCount; ++index) {
+                if (root.appIdAtVisualIndex(index) === appId) {
+                    currentIndex = index
+                    break
+                }
+            }
+
+            if (currentIndex !== -1) {
+                if (currentIndex !== targetIndex) {
+                    appsVisualModel.items.move(currentIndex, targetIndex, 1)
+                }
+                ++targetIndex
+            }
+        }
+    }
+
+    function persistAppOrder() {
+        const order = []
+        const savedOrder = root.savedAppOrder || []
+
+        for (let index = 0; index < appsVisualModel.items.count; ++index) {
+            const appId = root.appIdAtVisualIndex(index)
+            if (appId && order.indexOf(appId) === -1) {
+                order.push(appId)
+            }
+        }
+
+        for (let index = 0; index < savedOrder.length; ++index) {
+            const appId = String(savedOrder[index] || "")
+            if (appId && order.indexOf(appId) === -1) {
+                order.push(appId)
+            }
+        }
+
+        Plasmoid.configuration.appOrder = order
+    }
+
+    function moveAppOrder(fromIndex, toIndex) {
+        const itemCount = appsVisualModel.items.count
+        if (fromIndex < 0 || fromIndex >= itemCount || toIndex < 0 || toIndex >= itemCount || fromIndex === toIndex) {
+            return
+        }
+
+        appsVisualModel.items.move(fromIndex, toIndex, 1)
+        root.persistAppOrder()
+    }
+
+    function beginAppDrag(index) {
+        root._draggedAppFromIndex = index
+        root._draggedAppToIndex = index
+    }
+
+    function updateAppDragTarget(index) {
+        if (root._draggedAppFromIndex !== -1) {
+            root._draggedAppToIndex = index
+        }
+    }
+
+    function finishAppDrag() {
+        if (root._draggedAppFromIndex !== -1 && root._draggedAppToIndex !== -1) {
+            root.moveAppOrder(root._draggedAppFromIndex, root._draggedAppToIndex)
+        }
+        root._draggedAppFromIndex = -1
+        root._draggedAppToIndex = -1
     }
 
     // Modelo nativo interno de KDE Plasma para StatusNotifierItem
@@ -221,6 +316,29 @@ PlasmoidItem {
             return true
         }
     }
+
+    DelegateModel {
+        id: appsVisualModel
+        model: filteredAppsModel
+
+        delegate: TrayAppDelegate {
+            width: root.cellDimension
+            height: root.cellDimension
+            iconPixelSize: root.iconPixelSize
+            showLabelText: root.showLabelsEnabled
+        }
+
+        Component.onCompleted: Qt.callLater(root.applySavedAppOrder)
+    }
+
+    Connections {
+        target: filteredAppsModel
+        function onRowsInserted() { Qt.callLater(root.applySavedAppOrder) }
+        function onRowsRemoved() { Qt.callLater(root.applySavedAppOrder) }
+        function onModelReset() { Qt.callLater(root.applySavedAppOrder) }
+    }
+
+    onSavedAppOrderChanged: Qt.callLater(root.applySavedAppOrder)
 
     // Envía evento clic a com.canonical.dbusmenu respetando la firma estándar (isvu) con fallback a (isvi)
     function sendMenuEvent(service, menuPath, itemId) {
@@ -634,13 +752,6 @@ PlasmoidItem {
             }
         }
 
-        // ToolTip y control de clic
-        PlasmaComponents.ToolTip.visible: compactMouseArea.containsMouse
-        PlasmaComponents.ToolTip.text: root.expanded
-            ? i18n("Ocultar aplicaciones en segundo plano")
-            : i18n("Mostrar aplicaciones en segundo plano (%1)", filteredAppsModel.count)
-        PlasmaComponents.ToolTip.delay: Kirigami.Units.toolTipDelay
-
         MouseArea {
             id: compactMouseArea
             anchors.fill: parent
@@ -658,7 +769,7 @@ PlasmoidItem {
         readonly property int effectiveColumns: root.gridColumnsCount
         readonly property int itemCount: filteredAppsModel.count
         readonly property int displayRows: Math.max(3, Math.ceil(itemCount / effectiveColumns))
-        readonly property int cellDimension: Math.round(Kirigami.Units.gridUnit * (root.showLabelsEnabled ? 3.4 : 2.66))
+        readonly property int cellDimension: root.cellDimension
 
         implicitWidth: (cellDimension * effectiveColumns) + (Kirigami.Units.largeSpacing * 2)
         implicitHeight: (cellDimension * Math.min(displayRows, 5)) + (Kirigami.Units.largeSpacing * 2)
@@ -694,12 +805,22 @@ PlasmoidItem {
                 cellWidth: fullRoot.cellDimension
                 cellHeight: fullRoot.cellDimension
 
-                model: filteredAppsModel
-                delegate: TrayAppDelegate {
-                    width: appsGrid.cellWidth
-                    height: appsGrid.cellHeight
-                    iconPixelSize: root.iconPixelSize
-                    showLabelText: root.showLabelsEnabled
+                model: appsVisualModel
+
+                move: Transition {
+                    NumberAnimation {
+                        properties: "x,y"
+                        duration: 180
+                        easing.type: Easing.OutCubic
+                    }
+                }
+
+                moveDisplaced: Transition {
+                    NumberAnimation {
+                        properties: "x,y"
+                        duration: 180
+                        easing.type: Easing.OutCubic
+                    }
                 }
 
                 // Barra de desplazamiento estilizada si excede la altura máxima (más de 5 filas)

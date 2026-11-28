@@ -26,6 +26,9 @@
       <label>Mostrar nombres de aplicaciones debajo de los iconos</label>
       <default>false</default>
     </entry>
+    <entry name="appOrder" type="StringList">
+      <label>Orden personalizado de las aplicaciones en el cajón</label>
+      <default></default>
+    </entry>
   </group>
 </kcfg>
-

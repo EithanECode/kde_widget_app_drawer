@@ -64,6 +64,13 @@ KCM.SimpleKCM {
             stepSize: 1
         }
 
+        PlasmaComponents.Label {
+            Kirigami.FormData.label: ""
+            text: i18n("No hay un límite de aplicaciones: se muestran hasta cinco filas y puedes desplazarte para ver las demás.")
+            opacity: 0.7
+            font.pointSize: Kirigami.Theme.smallFont.pointSize
+        }
+
         QQC2.SpinBox {
             id: iconSizeSpinBox
             Kirigami.FormData.label: i18n("Tamaño de iconos (px):")

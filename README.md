@@ -2,7 +2,8 @@
 
 Widget (`Plasma/Applet`) para el panel de **KDE Plasma 6** que funciona como un cajón desplegable (*overflow tray*):
 - **Estado colapsado (en el panel):** Muestra un botón compacto con el icono `go-up` que rota 180° de forma suave (`RotationAnimator`) al expandirse.
-- **Estado expandido (al hacer clic):** Despliega un popup cuadrado limpio con una cuadrícula (`GridView`) de **todas** las aplicaciones activas en segundo plano (Discord, Spotify, Telegram, ProtonVPN, Steam, OBS, Nextcloud, etc.), con bordes redondeados, tooltips informativos y respuesta completa a clics y submenús.
+- **Estado expandido (al hacer clic):** Despliega un popup cuadrado limpio con una cuadrícula (`GridView`) de **todas** las aplicaciones activas en segundo plano (Discord, Spotify, Telegram, ProtonVPN, Steam, OBS, Nextcloud, etc.), con bordes redondeados, tooltips informativos y respuesta completa a clics y submenús. Los iconos se pueden arrastrar para cambiar su orden con transición animada; la preferencia se conserva entre sesiones.
+- **Overflow sin límite fijo de apps:** El cajón muestra hasta cinco filas a la vez y permite desplazarse cuando hay más. Con tres columnas por defecto, 15 apps caben sin scroll y a partir de la 16.ª aparece el desplazamiento; no se descartan ni se ocultan apps por cantidad.
 - **Captura universal automática:** El propio widget detecta en tiempo real cualquier aplicación nueva que se abra y sincroniza `disabledStatusNotifiers` en vivo con la bandeja estándar de KDE Plasma (sin listas fijas pre-escritas ni necesidad de reiniciar `plasmashell`).
 
 ---
@@ -15,7 +16,7 @@ kde_widget/
 │   ├── metadata.json               # Metadatos KPlugin / Plasma 6
 │   └── contents/
 │       ├── config/
-│       │   ├── main.xml            # Esquema KConfig (autoCaptureApps, hiddenApps, gridColumns, iconSize, showLabels)
+│       │   ├── main.xml            # Esquema KConfig (autoCaptureApps, hiddenApps, gridColumns, iconSize, showLabels, appOrder)
 │       │   └── config.qml          # Definición de categoría de configuración
 │       └── ui/
 │           ├── main.qml            # PlasmoidItem principal + sincronización universal con bandeja KDE
