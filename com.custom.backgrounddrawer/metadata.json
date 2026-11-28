@@ -3,8 +3,8 @@
     "KPlugin": {
         "Authors": [
             {
-                "Email": "developer@kde.org",
-                "Name": "KDE Plasma Developer"
+                "Email": "eithanbv006@gmail.com",
+                "Name": "EithanECode"
             }
         ],
         "Category": "Utilities",
@@ -18,11 +18,10 @@
         "Name[en]": "Background Apps Drawer",
         "Name[es]": "Cajón de Apps en Segundo Plano",
         "Version": "1.0.0",
-        "Website": "https://kde.org"
+        "Website": "https://github.com/EithanECode/kde_widget_app_drawer"
     },
     "X-Plasma-API-Minimum-Version": "6.0",
     "X-Plasma-Provides": [
         "org.kde.plasma.tray"
     ]
 }
-

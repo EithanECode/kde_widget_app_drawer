@@ -3,4 +3,4 @@ build/
 *.so
 .qt/
 *~
-
+dist/

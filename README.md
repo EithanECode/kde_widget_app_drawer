@@ -33,9 +33,16 @@ kde_widget/
 ├── hide_apps_from_systray.sh       # Envoltorio rápido para hide_apps_from_systray.py
 ├── install.sh                      # Script para instalar el widget
 ├── update.sh                       # Script para actualizar tras cambios
+├── package.sh                      # Genera un ZIP limpio para distribuir el applet
+├── dist/                           # Paquetes generados (ignorado por Git)
 ├── test.sh                         # Script para probar en plasmawindowed
 └── README.md                       # Documentación
 ```
+
+Los enlaces simbólicos `contents` y `metadata.json` en la raíz apuntan al paquete
+de `com.custom.backgrounddrawer/` y se mantienen para permitir instalarlo desde
+la raíz del repositorio. Para KDE Store, el ZIP generado incluye únicamente
+`metadata.json` y `contents/`; no incluye los scripts auxiliares ni el scaffolding.
 
 ---
 
@@ -106,3 +113,20 @@ systemctl --user restart plasma-plasmashell
 1. Haz clic derecho sobre la barra de tareas o panel de KDE Plasma.
 2. Selecciona **"Añadir elementos gráficos..."** (Add Widgets).
 3. Busca **"Cajón de Apps en Segundo Plano"** (o "Background Apps Drawer") y arrástralo al panel.
+
+### 6. Preparar un paquete para KDE Store
+```bash
+./package.sh
+```
+El archivo se genera en `dist/` con la versión indicada en `metadata.json`.
+Los metadatos de autor y proyecto deben mantenerse actualizados con los datos
+públicos elegidos para KDE Store. Conserva el identificador
+`com.custom.backgrounddrawer` si quieres que las instalaciones existentes
+mantengan su configuración.
+
+El proyecto ya tiene una base funcional para publicar, pero conviene probar el
+ZIP recién generado en una instalación limpia de Plasma 6 y completar la ficha
+de tienda con capturas, descripción, compatibilidad probada y atribuciones.
+El widget usa interfaces internas de Plasma para detectar y sincronizar la
+bandeja, por lo que es importante probarlo también en las versiones de Plasma
+que se declaren compatibles.
